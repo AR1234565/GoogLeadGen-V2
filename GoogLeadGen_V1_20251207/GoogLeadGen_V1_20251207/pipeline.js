@@ -1,111 +1,58 @@
-const fs = require('fs');
-const path = require('path');
-const readline = require('readline');
+const fs = require('node:fs');
+const path = require('node:path');
+const readline = require('node:readline/promises');
 const GoogleMapsScraper = require('./src/scraper');
 const { initCsvWriter } = require('./src/csvHelper');
 const { processLeads } = require('./enrich');
 const { log } = require('./src/utils');
-
-const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout
-});
-
-function sanitizeFilename(name) {
-    return name.replace(/[^a-z0-9]/gi, '_').toLowerCase();
+const { Bridge } = require('./src/storage/bridge');
+function sanitizeFilename(name) { return name.replace(/[^a-z0-9]/gi, '_').toLowerCase(); }
+async function runPipeline(keyword, limit = 100, options = {}) {
+  if (!keyword?.trim() || !Number.isSafeInteger(limit) || limit < 1) throw new Error('Keyword and positive integer limit required');
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const parent = options.parentDir || process.env.BATCH_OUTPUT_DIR || path.join(process.cwd(), 'batch_result', `${sanitizeFilename(keyword.split(/\s+/)[0])}_${timestamp}_result`);
+  const outputDir = path.join(parent, `results_${timestamp}_${sanitizeFilename(keyword)}`);
+  fs.mkdirSync(outputDir, { recursive: true });
+  const signal = options.signal;
+  const leadsFile = path.join(outputDir, 'leads.csv');
+  const writer = initCsvWriter(leadsFile);
+  const scraper = options.scraper || new GoogleMapsScraper();
+  const bridge = options.bridge || new Bridge();
+  try {
+    signal?.throwIfAborted();
+    await bridge.replay();
+    await scraper.launch();
+    await scraper.search(keyword);
+    await scraper.scrollResults(limit);
+    const leads = await scraper.extractBusinessDetails(limit, async lead => {
+      signal?.throwIfAborted();
+      await writer.writeRecords([lead]); // Preserve CSV before optional persistence.
+      await bridge.send({ kind: 'lead', row: lead, provider: 'google_maps' });
+    }, keyword);
+    await scraper.close();
+    if (leads.length) await (options.enrich || processLeads)(leadsFile, outputDir, { bridge, signal });
+    signal?.throwIfAborted();
+    log('Pipeline complete', { keyword, discoveries: leads.length, outputDir });
+    return { outputDir, count: leads.length };
+  } finally {
+    await scraper.close().catch(() => {});
+    if (!options.bridge) await bridge.close();
+  }
 }
-
 async function main() {
-    rl.question('Enter search keyword (e.g., "Luxury furniture london"): ', async (keyword) => {
-        if (!keyword) {
-            console.log('Keyword is required!');
-            rl.close();
-            return;
-        }
-
-        rl.question('Enter max results to scrape (default 100): ', async (limitInput) => {
-            const limit = parseInt(limitInput) || 100;
-
-            // 1. Create Output Directory
-            const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-            const sanitizedKeyword = sanitizeFilename(keyword);
-
-            let parentDir;
-
-            // Check if running from batch runner with a specific output dir
-            if (process.env.BATCH_OUTPUT_DIR) {
-                parentDir = process.env.BATCH_OUTPUT_DIR;
-                if (!fs.existsSync(parentDir)) {
-                    fs.mkdirSync(parentDir, { recursive: true });
-                }
-            } else {
-                // Standalone run - create default batch_result structure
-                const batchResultDir = path.join(process.cwd(), 'batch_result');
-                if (!fs.existsSync(batchResultDir)) {
-                    fs.mkdirSync(batchResultDir);
-                    log(`Created batch_result directory`);
-                }
-
-                // Group by first word for standalone runs
-                const firstWord = keyword.trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9]/gi, '_');
-                parentDir = path.join(batchResultDir, `${firstWord}_${timestamp}_result`);
-                if (!fs.existsSync(parentDir)) {
-                    fs.mkdirSync(parentDir);
-                    log(`Created keyword folder: ${parentDir}`);
-                }
-            }
-
-            // Create the actual results folder inside the parent dir
-            const outputDir = path.join(parentDir, `results_${timestamp}_${sanitizedKeyword}`);
-            if (!fs.existsSync(outputDir)) {
-                fs.mkdirSync(outputDir);
-                log(`Created output directory: ${outputDir}`);
-            }
-
-            // 2. Setup Scraper
-            const scraper = new GoogleMapsScraper();
-            const leadsFile = path.join(outputDir, 'leads.csv');
-            const csvWriter = initCsvWriter(leadsFile);
-
-            let exitCode = 0;
-
-            try {
-                // 3. Run Scraper
-                await scraper.launch();
-                await scraper.search(keyword);
-                await scraper.scrollResults(limit);
-
-                log('Extracting details...');
-                // Pass keyword as businessType
-                const leads = await scraper.extractBusinessDetails(limit, async (lead) => {
-                    await csvWriter.writeRecords([lead]);
-                }, keyword);
-
-                log(`Scraping complete. ${leads.length} leads saved to ${leadsFile}`);
-                await scraper.close();
-
-                // 4. Run Enrichment
-                if (leads.length > 0) {
-                    log('Starting enrichment process...');
-                    await processLeads(leadsFile, outputDir);
-                } else {
-                    log('No leads found, skipping enrichment.');
-                }
-
-                log('================================================');
-                log(`Pipeline Complete! Check results in: ${outputDir}`);
-                log('================================================');
-
-            } catch (error) {
-                console.error('An error occurred during the pipeline:', error);
-                exitCode = 1;
-                if (scraper.browser) await scraper.close();
-            } finally {
-                rl.close();
-                process.exit(exitCode);
-            }
-        });
-    });
+  let [keyword, value] = process.argv.slice(2);
+  if (!keyword) {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      keyword = await rl.question('Enter search keyword: ');
+      value = await rl.question('Enter max results (default 100): ');
+    } finally { rl.close(); }
+  }
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once('SIGINT', stop); process.once('SIGTERM', stop);
+  try { await runPipeline(keyword, value ? Number(value) : 100, { signal: controller.signal }); }
+  finally { process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
 }
-
-main();
+if (require.main === module) main().catch(error => { log(error.message, {stage:'pipeline'}, 'error'); process.exitCode = 1; });
+module.exports = { runPipeline };

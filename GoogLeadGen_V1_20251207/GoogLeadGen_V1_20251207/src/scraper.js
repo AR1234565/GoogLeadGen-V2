@@ -1,3 +1,4 @@
+const { config } = require('../config');
 const { chromium } = require('playwright');
 const { randomDelay, log } = require('./utils');
 
@@ -11,7 +12,7 @@ class GoogleMapsScraper {
     async launch() {
         log('Launching browser...');
         this.browser = await chromium.launch({
-            headless: false, // Useful for debugging and avoiding some bot detection
+            headless: config.headless, // Useful for debugging and avoiding some bot detection
             args: ['--start-maximized']
         });
         this.context = await this.browser.newContext({

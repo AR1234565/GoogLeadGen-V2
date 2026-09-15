@@ -3,7 +3,12 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test tests/*.test.js",
+    "db:migrate": "node scripts/migrate.js",
+    "db:replay": "node scripts/replay.js",
+    "db:import": "node scripts/import.js",
+    "start": "node pipeline.js",
+    "batch": "node batch_runner.js"
   },
   "keywords": [],
   "author": "",
@@ -13,6 +18,14 @@
     "csv-parser": "^3.2.0",
     "csv-writer": "^1.6.0",
     "google-libphonenumber": "^3.2.43",
-    "playwright": "^1.57.0"
+    "pg": "^8.23.0",
+    "playwright": "^1.57.0",
+    "tldts": "^7.4.12"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.8"
+  },
+  "engines": {
+    "node": ">=22.16.0"
   }
 }

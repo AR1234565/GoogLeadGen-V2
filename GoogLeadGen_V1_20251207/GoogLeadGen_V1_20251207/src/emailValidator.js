@@ -116,7 +116,7 @@ const RESTRICTED_PATTERNS = [
 
 /**
  * Check if email is restricted
- * @param {string} email 
+ * @param {string} email
  * @returns {boolean}
  */
 function isZohoRestricted(email) {
@@ -125,27 +125,33 @@ function isZohoRestricted(email) {
 
 /**
  * Get the reason why an email is restricted
- * @param {string} email 
+ * @param {string} email
  * @returns {string|null} Reason or null if valid
  */
 function getRejectionReason(email) {
+    if (!isEmailSyntax(email)) return 'Invalid email syntax';
     const match = RESTRICTED_PATTERNS.find(item => item.pattern.test(email));
     return match ? match.reason : null;
 }
 
 /**
  * Categorize email
- * @param {string} email 
+ * @param {string} email
  * @returns {'VALID'|'INVALID'}
  */
+function isEmailSyntax(email) {
+    return typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[a-z]{2,63}$/i.test(email);
+}
+
 function getEmailCategory(email) {
-    if (isZohoRestricted(email)) {
+    if (!isEmailSyntax(email) || isZohoRestricted(email)) {
         return 'INVALID';
     }
     return 'VALID';
 }
 
 module.exports = {
+    isEmailSyntax,
     isZohoRestricted,
     getRejectionReason,
     getEmailCategory,

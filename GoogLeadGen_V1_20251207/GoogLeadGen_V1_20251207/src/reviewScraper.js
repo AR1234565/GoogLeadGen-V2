@@ -1,3 +1,4 @@
+const { config } = require('../config');
 const { chromium } = require('playwright');
 const { randomDelay, log } = require('./utils');
 
@@ -11,7 +12,7 @@ class ReviewScraper {
     async launch() {
         log('Launching browser for review scraping...');
         this.browser = await chromium.launch({
-            headless: false,
+            headless: config.headless,
             args: ['--start-maximized']
         });
         this.context = await this.browser.newContext({
@@ -165,7 +166,7 @@ class ReviewScraper {
                 }
 
                 // Find the scrollable parent
-                // We can just scroll the specific element that has "overflow-y: auto" or similar, 
+                // We can just scroll the specific element that has "overflow-y: auto" or similar,
                 // but hovering and wheeling usually works if we hover over the right place.
                 // Let's hover over the first review.
                 const firstReview = this.page.locator(reviewSelector).first();
@@ -224,7 +225,7 @@ class ReviewScraper {
 
             businesses.push(businessData);
 
-            // Go back to results list if needed? 
+            // Go back to results list if needed?
             // Actually, clicking another result usually works, but sometimes we need to close the panel or click "Back"
             // For safety, let's try to find the "Back to results" button if the layout shifted
             const backButton = this.page.locator('button[aria-label="Back"]');

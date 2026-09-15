@@ -1,3 +1,7 @@
+# GoogLeadGen V2
+
+Phase 1 adds optional PostgreSQL persistence and resume support to the existing Maps/email/CSV scraper. Start with [Phase 1 setup and acceptance](docs/PHASE_1.md). Architecture decisions are in [ADR 001](docs/adr/001-phase-one-storage.md). The original V1 usage reference follows; where it differs, the Phase 1 instructions take precedence.
+
 # Google Lead Generation Toolkit
 
 A comprehensive toolkit for scraping Google Maps business data, extracting reviews, enriching leads with email addresses, and managing CSV data files.
@@ -267,7 +271,7 @@ Output files created in `grouped_output/`:
    ```bash
    # Merge all leads.csv files from result folders
    node mergeCsvs.js . leads.csv all_leads.csv
-   
+
    # Or group by a specific column
    node groupMergeCsvs.js . leads.csv Description ./grouped
    ```

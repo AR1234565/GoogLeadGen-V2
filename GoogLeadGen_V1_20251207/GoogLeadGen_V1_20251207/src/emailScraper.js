@@ -1,3 +1,4 @@
+const { config } = require('../config');
 const { chromium } = require('playwright');
 const { log, randomDelay } = require('./utils');
 const { getEmailCategory } = require('./emailValidator');
@@ -11,7 +12,7 @@ class EmailScraper {
     async launch() {
         log('Launching browser for email scraping...');
         this.browser = await chromium.launch({
-            headless: false, // Keep headful to avoid some bot detection
+            headless: config.headless, // Keep headful to avoid some bot detection
             args: ['--start-maximized']
         });
         this.context = await this.browser.newContext({
@@ -29,7 +30,7 @@ class EmailScraper {
 
     /**
      * Check if we have at least one VALID email in the set
-     * @param {Set<string>} emails 
+     * @param {Set<string>} emails
      */
     hasValidEmail(emails) {
         for (const email of emails) {
@@ -42,6 +43,7 @@ class EmailScraper {
 
     async visitAndExtract(url) {
         const emails = new Set();
+        this.lastError = null;
 
         try {
             // Reuse the existing page
@@ -64,23 +66,23 @@ class EmailScraper {
                 log('  -> Only generic/invalid emails found (or none). Checking sub-pages...');
 
                 // 2. Look for Contact or About pages
-                const contactLinks = await page.locator('a[href*="contact"], a[href*="about"], a:has-text("Contact"), a:has-text("About")').all();
+                const homeUrl = page.url();
+                const contactLinks = await page.locator('a[href*="contact"], a[href*="about"], a:has-text("Contact"), a:has-text("About")').evaluateAll(links => links.map(a => a.href));
 
                 // Limit to checking 1-2 relevant links to save time
                 for (let i = 0; i < Math.min(contactLinks.length, 2); i++) {
-                    const link = contactLinks[i];
-                    const href = await link.getAttribute('href');
+                    const href = contactLinks[i];
 
                     if (href) {
                         try {
-                            const absoluteUrl = new URL(href, page.url());
+                            const absoluteUrl = new URL(href, homeUrl);
                             const currentUrl = new URL(page.url());
 
                             // Clear hashes to avoid re-visiting the same page (e.g. #contact)
                             absoluteUrl.hash = '';
                             currentUrl.hash = '';
 
-                            if (absoluteUrl.toString() !== currentUrl.toString()) {
+                            if (['http:', 'https:'].includes(absoluteUrl.protocol) && absoluteUrl.origin === new URL(homeUrl).origin && absoluteUrl.toString() !== currentUrl.toString()) {
                                 log(`Checking sub-page: ${absoluteUrl.toString()}`);
                                 await page.goto(absoluteUrl.toString(), { waitUntil: 'domcontentloaded', timeout: 20000 });
                                 await randomDelay(1000, 1500);
@@ -91,14 +93,15 @@ class EmailScraper {
                                 if (this.hasValidEmail(emails)) break;
                             }
                         } catch (err) {
-                            // Ignore navigation errors to sub-pages
+                            this.lastError = 'SUBPAGE_FETCH_FAILED';
                         }
                     }
                 }
             }
 
         } catch (error) {
-            log(`Error visiting ${url}: ${error.message}`);
+            this.lastError = 'WEBSITE_FETCH_FAILED';
+            log('Website fetch failed', { stage: 'email_scan' }, 'warn');
         }
         // Do NOT close the page here, as we reuse it
 
@@ -113,7 +116,7 @@ class EmailScraper {
             const bodyText = await page.evaluate(() => document.body.innerText);
 
             // Regex for email
-            const emailRegex = /[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,6}/g;
+            const emailRegex = /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?\.[a-zA-Z]{2,63}\b/g;
 
             // Search in HTML content (covers mailto links) and visible text
             const matches = [...(content.match(emailRegex) || []), ...(bodyText.match(emailRegex) || [])];
@@ -126,7 +129,8 @@ class EmailScraper {
             });
 
         } catch (e) {
-            log(`Error extracting from page: ${e.message}`);
+            this.lastError = 'EMAIL_EXTRACTION_FAILED';
+            log('Email extraction failed', { stage: 'email_scan' }, 'warn');
         }
         return Array.from(found);
     }

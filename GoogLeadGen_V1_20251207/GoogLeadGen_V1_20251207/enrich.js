@@ -6,12 +6,13 @@ const { createObjectCsvWriter } = require('csv-writer');
 const PNF = require('google-libphonenumber').PhoneNumberFormat;
 const phoneUtil = require('google-libphonenumber').PhoneNumberUtil.getInstance();
 const EmailScraper = require('./src/emailScraper');
+const { Bridge } = require('./src/storage/bridge');
 const { log } = require('./src/utils');
 const { getEmailCategory, getRejectionReason } = require('./src/emailValidator');
 
 /**
  * Parse phone number to detect mobile
- * @param {string} rawNumber 
+ * @param {string} rawNumber
  * @param {string} countryCode Default 'US' (should ideally come from address)
  */
 function parsePhone(rawNumber, countryCode = 'US') {
@@ -25,8 +26,7 @@ function parsePhone(rawNumber, countryCode = 'US') {
         const number = phoneUtil.parseAndKeepRawInput(rawNumber, rawNumber.startsWith('+') ? undefined : countryCode);
 
         const type = phoneUtil.getNumberType(number);
-        const isMobile = type === require('google-libphonenumber').PhoneNumberType.MOBILE ||
-            type === require('google-libphonenumber').PhoneNumberType.FIXED_LINE_OR_MOBILE;
+        const isMobile = type === require('google-libphonenumber').PhoneNumberType.MOBILE;
 
         let formatted = phoneUtil.format(number, PNF.E164);
 
@@ -47,7 +47,7 @@ function parsePhone(rawNumber, countryCode = 'US') {
 
 /**
  * Extract First and Last Name from email
- * @param {string} email 
+ * @param {string} email
  */
 function extractName(email) {
     if (!email) return { firstName: '', lastName: '' };
@@ -74,7 +74,7 @@ function extractName(email) {
 
 /**
  * Creates a CSV writer with the new column structure
- * @param {string} filePath 
+ * @param {string} filePath
  */
 function createNewWriter(filePath) {
     const header = [
@@ -104,7 +104,7 @@ function createNewWriter(filePath) {
     });
 }
 
-async function processLeads(inputFile, outputDir = '.') {
+async function processLeads(inputFile, outputDir = '.', options = {}) {
     const leads = [];
 
     // Read CSV
@@ -124,7 +124,9 @@ async function processLeads(inputFile, outputDir = '.') {
         return;
     }
 
-    const scraper = new EmailScraper();
+    const scraper = options.scraper || new EmailScraper();
+    const bridge = options.bridge || new Bridge();
+    try {
     await scraper.launch();
 
     const foundPath = path.join(outputDir, 'emails_found.csv');
@@ -148,7 +150,9 @@ async function processLeads(inputFile, outputDir = '.') {
     // For now we'll rely on the + prefix or default to US if ambiguous
 
     for (let i = 0; i < leads.length; i++) {
+        options.signal?.throwIfAborted();
         const lead = leads[i];
+        await bridge.send({ kind: 'lead', row: lead, provider: 'google_maps' });
 
         // Map original columns to new structure
         // Note: 'Business Type' in input is the Keyword (e.g. "Marketing Agency")
@@ -161,7 +165,8 @@ async function processLeads(inputFile, outputDir = '.') {
 
         // Parse Phone
         const rawPhone = lead['Phone Number'] || '';
-        const phoneData = parsePhone(rawPhone);
+        const countryCodes = { 'United States': 'US', 'United Kingdom': 'GB', 'Australia': 'AU', US:'US', GB:'GB', AU:'AU' };
+        const phoneData = parsePhone(rawPhone, countryCodes[lead.Country] || 'US');
 
         // Base record structure
         const baseRecord = {
@@ -193,7 +198,7 @@ async function processLeads(inputFile, outputDir = '.') {
             continue;
         }
 
-        const emails = await scraper.visitAndExtract(website);
+        const emails = await bridge.emails({ ...lead, Website: website }, scraper);
 
         if (emails.length > 0) {
             // Validate emails
@@ -256,14 +261,16 @@ async function processLeads(inputFile, outputDir = '.') {
         }
     }
 
-    await scraper.close();
-
     log('------------------------------------------------');
     log('Enrichment Complete!');
     log(`Emails Found (Valid): ${foundCount} (Saved to ${foundPath})`);
     log(`Emails Invalid/Generic: ${invalidCount} (Saved to ${invalidPath})`);
     log(`Emails Not Found: ${notFoundCount} (Saved to ${notFoundPath})`);
     log(`No Website: ${noWebsiteCount} (Saved to ${noWebsitePath})`);
+    } finally {
+        await scraper.close().catch(() => {});
+        if (!options.bridge) await bridge.close();
+    }
 }
 
 // Standalone execution
@@ -289,12 +296,12 @@ if (require.main === module) {
         try {
             await processLeads(filename);
         } catch (error) {
-            console.error('Error:', error);
+            log('Enrichment failed', {stage:'enrichment'}, 'error');
+            process.exitCode = 1;
         } finally {
             rl.close();
-            process.exit(0);
         }
     });
 }
 
-module.exports = { processLeads };
+module.exports = { processLeads, parsePhone, extractName };

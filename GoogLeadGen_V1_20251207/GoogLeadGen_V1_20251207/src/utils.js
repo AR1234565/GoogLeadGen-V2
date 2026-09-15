@@ -1,7 +1,7 @@
 /**
  * Delays execution for a random amount of time between min and max milliseconds.
- * @param {number} min 
- * @param {number} max 
+ * @param {number} min
+ * @param {number} max
  * @returns {Promise<void>}
  */
 async function randomDelay(min = 1000, max = 3000) {
@@ -11,11 +11,8 @@ async function randomDelay(min = 1000, max = 3000) {
 
 /**
  * Logs a message with a timestamp.
- * @param {string} message 
+ * @param {string} message
  */
-function log(message) {
-  const timestamp = new Date().toLocaleTimeString();
-  console.log(`[${timestamp}] ${message}`);
-}
+const { log } = require('./logger');
 
 module.exports = { randomDelay, log };

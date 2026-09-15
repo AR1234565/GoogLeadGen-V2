@@ -9,3 +9,6 @@ batch_result/
 web-review-scrapes/
 *.zip
 coverage/
+
+.state/
+*.tmp
